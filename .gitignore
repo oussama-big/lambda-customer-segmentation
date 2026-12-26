@@ -1,0 +1,23 @@
+@"
+# Données lourdes (CSV 451 Mo, Parquet, modèles entraînés)
+data/*.csv
+data/*.parquet
+shared/models/*
+!shared/models/.gitkeep
+shared/checkpoints/*
+!shared/checkpoints/.gitkeep
+!data/.gitkeep
+
+# Python & Notebooks
+__pycache__/
+*.pyc
+.venv/
+venv/
+.ipynb_checkpoints/
+
+# Système & IDE
+.DS_Store
+.vscode/
+.env
+*.log
+"@ | Out-File -FilePath .gitignore -Encoding utf8
