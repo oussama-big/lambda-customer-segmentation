@@ -50,9 +50,12 @@ INPUT_SCHEMA = T.StructType(
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--input", nargs="+", required=True, help="CSV path(s) or glob(s)")
-    parser.add_argument("--parquet-dir", default=os.getenv("BATCH_PARQUET_DIR", "/data/parquet/events"))
-    parser.add_argument("--model-path", default=os.getenv("MODEL_PATH", "/shared/models/kmeans_model"))
-    parser.add_argument("--metrics-path", default=os.getenv("BATCH_METRICS_PATH", "/data/output/kmeans_metrics.json"))
+    parser.add_argument(
+        "--parquet-dir",
+        default=os.getenv("BATCH_PARQUET_DIR", "hdfs://namenode:9000/user/root/cosmetics_lambda/events"),
+    )
+    parser.add_argument("--model-path", default=os.getenv("MODEL_PATH", "/shared/models/kmeans_pipeline"))
+    parser.add_argument("--metrics-path", default=os.getenv("BATCH_METRICS_PATH", "/shared/models/kmeans_metrics.json"))
     parser.add_argument("--mongo-uri", default=os.getenv("MONGO_URI", "mongodb://mongodb:27017"))
     parser.add_argument("--mongo-db", default=os.getenv("MONGO_DB", "lambda_db"))
     parser.add_argument("--mongo-collection", default=os.getenv("MONGO_BATCH_COLLECTION", "profil_batch"))
@@ -88,7 +91,10 @@ def read_clean_events(spark: SparkSession, paths: Iterable[str], fraction: float
         .withColumn("event_date", F.to_date("event_ts"))
         .filter(F.col("user_id").isNotNull() & F.col("event_ts").isNotNull())
         .filter(F.col("event_type").isin("view", "cart", "purchase", "remove_from_cart"))
-        .withColumn("price", F.when(F.col("price").isNull() | F.isnan("price"), 0.0).otherwise(F.col("price")))
+        .withColumn(
+            "price",
+            F.when(F.col("price").isNull() | F.isnan("price") | (F.col("price") < 0), 0.0).otherwise(F.col("price")),
+        )
         .dropDuplicates(["event_ts", "event_type", "product_id", "user_id", "user_session"])
     )
     return events
@@ -114,6 +120,7 @@ def make_features(events: DataFrame) -> tuple[DataFrame, datetime]:
         .groupBy("user_id")
         .agg(
             F.countDistinct("user_session").alias("frequency"),
+            F.count("*").alias("purchases_count"),
             F.sum("price").alias("monetary"),
             F.max("event_ts").alias("last_purchase_ts"),
         )
@@ -146,8 +153,15 @@ def make_features(events: DataFrame) -> tuple[DataFrame, datetime]:
             .otherwise(F.datediff(F.to_date(F.lit(reference_ts)), F.to_date("last_purchase_ts")).cast("double")),
         )
         .withColumn("frequency", F.coalesce(F.col("frequency"), F.lit(0)).cast("double"))
+        .withColumn("purchases_count", F.coalesce(F.col("purchases_count"), F.lit(0)).cast("double"))
         .withColumn("monetary", F.coalesce(F.col("monetary"), F.lit(0.0)).cast("double"))
-        .withColumn("view_to_purchase_ratio", F.col("views").cast("double") / F.greatest(F.col("frequency"), F.lit(1.0)))
+        .withColumn(
+            "view_to_purchase_ratio",
+            F.least(
+                F.col("views").cast("double") / F.greatest(F.col("purchases_count"), F.lit(1.0)),
+                F.lit(500.0),
+            ),
+        )
         .withColumn("distinct_categories", F.coalesce(F.col("distinct_categories"), F.lit(0)).cast("double"))
         .withColumn("avg_basket", F.when(F.col("frequency") > 0, F.col("monetary") / F.col("frequency")).otherwise(F.lit(0.0)))
         .withColumn(
@@ -166,6 +180,79 @@ def make_pipeline(k: int, seed: int) -> Pipeline:
     scaler = StandardScaler(inputCol="raw_features", outputCol="scaled_features", withMean=True, withStd=True)
     kmeans = KMeans(featuresCol="scaled_features", predictionCol="cluster_id", k=k, seed=seed, maxIter=50)
     return Pipeline(stages=[assembler, scaler, kmeans])
+
+
+def comb2(n: int) -> float:
+    return (n * (n - 1)) / 2.0
+
+
+def adjusted_rand_index(contingency_rows: list[tuple[int, int, int]]) -> float:
+    """Compute Adjusted Rand Index from (cluster_a, cluster_b, count) tuples."""
+    if not contingency_rows:
+        return 0.0
+    row_sums: dict[int, int] = {}
+    col_sums: dict[int, int] = {}
+    total = 0
+    sum_comb_ij = 0.0
+    for c1, c2, cnt in contingency_rows:
+        row_sums[c1] = row_sums.get(c1, 0) + cnt
+        col_sums[c2] = col_sums.get(c2, 0) + cnt
+        total += cnt
+        sum_comb_ij += comb2(cnt)
+    if total < 2:
+        return 1.0
+    sum_comb_a = sum(comb2(v) for v in row_sums.values())
+    sum_comb_b = sum(comb2(v) for v in col_sums.values())
+    comb_n = comb2(total)
+    expected = (sum_comb_a * sum_comb_b) / comb_n
+    max_index = 0.5 * (sum_comb_a + sum_comb_b)
+    denom = max_index - expected
+    return 1.0 if denom == 0 else (sum_comb_ij - expected) / denom
+
+
+def evaluate_stability(
+    sample: DataFrame, k: int, base_seed: int, extra_seeds: tuple[int, ...] = (7, 123, 2026)
+) -> dict:
+    """Measure clustering stability across multiple K-Means random seeds (ARI + silhouette)."""
+    evaluator = ClusteringEvaluator(featuresCol="scaled_features", predictionCol="cluster_id", metricName="silhouette")
+    base_fitted = make_pipeline(k, base_seed).fit(sample)
+    base_pred = base_fitted.transform(sample).select("user_id", F.col("cluster_id").alias("base_cluster")).persist()
+    base_sil = float(evaluator.evaluate(base_fitted.transform(sample)))
+
+    runs = [{"seed": base_seed, "silhouette": base_sil, "ari_vs_base": 1.0}]
+    ari_scores: list[float] = []
+    sil_scores: list[float] = [base_sil]
+    try:
+        for alt_seed in extra_seeds:
+            if alt_seed == base_seed:
+                continue
+            alt_fitted = make_pipeline(k, alt_seed).fit(sample)
+            alt_full = alt_fitted.transform(sample)
+            alt_sil = float(evaluator.evaluate(alt_full))
+            alt_pred = alt_full.select("user_id", F.col("cluster_id").alias("alt_cluster"))
+            contingency = [
+                (int(r["base_cluster"]), int(r["alt_cluster"]), int(r["cnt"]))
+                for r in base_pred.join(alt_pred, "user_id").groupBy("base_cluster", "alt_cluster").agg(F.count("*").alias("cnt")).collect()
+            ]
+            ari = float(adjusted_rand_index(contingency))
+            ari_scores.append(ari)
+            sil_scores.append(alt_sil)
+            runs.append({"seed": alt_seed, "silhouette": alt_sil, "ari_vs_base": ari})
+    finally:
+        base_pred.unpersist()
+
+    mean_ari = sum(ari_scores) / len(ari_scores) if ari_scores else 1.0
+    mean_sil = sum(sil_scores) / len(sil_scores)
+    std_sil = (sum((s - mean_sil) ** 2 for s in sil_scores) / len(sil_scores)) ** 0.5
+    return {
+        "k": k,
+        "base_seed": base_seed,
+        "mean_ari": round(mean_ari, 6),
+        "min_ari": round(min(ari_scores), 6) if ari_scores else 1.0,
+        "silhouette_mean": round(mean_sil, 6),
+        "silhouette_std": round(std_sil, 6),
+        "runs": runs,
+    }
 
 
 def evaluate_candidates(sample: DataFrame, k_min: int, k_max: int, seed: int) -> tuple[list[dict], float]:
@@ -187,20 +274,27 @@ def segment_labels(cluster_summary: list[dict]) -> dict[int, str]:
     if not cluster_summary:
         return {}
     labels: dict[int, str] = {}
-    ordered = sorted(cluster_summary, key=lambda row: (row["monetary"], row["frequency"]))
-    high_value_cutoff = ordered[max(0, (2 * len(ordered)) // 3)]["monetary"]
+    remaining = []
     for row in cluster_summary:
+        cid = int(row["cluster_id"])
         if row["customer_count"] <= 1:
-            label = "Profil atypique"
+            labels[cid] = "Profil atypique"
         elif row["frequency"] < 0.05 and row["cart_abandonment_rate"] >= 0.5:
-            label = "Paniers à réactiver"
+            labels[cid] = "Paniers à réactiver"
         elif row["frequency"] < 0.05:
-            label = "Visiteurs occasionnels"
-        elif row["monetary"] >= high_value_cutoff:
-            label = "Fidèles à forte valeur"
+            labels[cid] = "Visiteurs occasionnels"
         else:
-            label = "Acheteurs réguliers"
-        labels[int(row["cluster_id"])] = label
+            remaining.append(row)
+
+    if remaining:
+        by_value = sorted(remaining, key=lambda r: (r["monetary"], r["avg_basket"], r["frequency"]), reverse=True)
+        labels[int(by_value[0]["cluster_id"])] = "Fidèles à forte valeur"
+        for row in by_value[1:]:
+            cid = int(row["cluster_id"])
+            if row["cart_abandonment_rate"] >= 0.6 and row["view_to_purchase_ratio"] >= 5.0:
+                labels[cid] = "Chasseurs de promotions"
+            else:
+                labels[cid] = "Acheteurs réguliers"
     return labels
 
 
@@ -233,6 +327,8 @@ def main() -> None:
             raise ValueError(f"K-Means needs at least two customers; found {row_count}.")
         eval_sample = features.orderBy(F.rand(args.seed)).limit(args.evaluation_rows).persist()
         evaluations, best_silhouette_k = evaluate_candidates(eval_sample, args.k_min, args.k_max, args.seed)
+        stability = evaluate_stability(eval_sample, args.k, args.seed)
+        eval_sample.unpersist()
         fitted = make_pipeline(args.k, args.seed).fit(features)
         fitted.write().overwrite().save(args.model_path)
 
@@ -246,9 +342,10 @@ def main() -> None:
         labels = segment_labels(summary_dicts)
         label_map = F.create_map(*[x for item in labels.items() for x in (F.lit(item[0]), F.lit(item[1]))])
         timestamp_iso = reference_ts.replace(tzinfo=timezone.utc).isoformat().replace("+00:00", "Z")
+        batch_run_iso = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
         profiles = (
             clustered.withColumn("segment_label", F.element_at(label_map, F.col("cluster_id")))
-            .withColumn("updated_at", F.lit(timestamp_iso).cast("timestamp"))
+            .withColumn("updated_at", F.lit(batch_run_iso).cast("timestamp"))
             .withColumn("source", F.lit("batch"))
             .withColumn("user_id", F.col("user_id").cast("string"))
             .select("user_id", "cluster_id", "segment_label", *FEATURES, "updated_at", "source")
@@ -260,10 +357,12 @@ def main() -> None:
             "rows_after_cleaning": events.count(),
             "customer_count": row_count,
             "reference_time_utc": timestamp_iso,
+            "batch_completed_utc": batch_run_iso,
             "final_model_k": args.k,
             "best_silhouette_k": int(best_silhouette_k),
             "model_path": args.model_path,
             "evaluations": evaluations,
+            "stability": stability,
             "cluster_summary": sorted(summary_dicts, key=lambda row: row["cluster_id"]),
             "segment_labels": {str(key): value for key, value in labels.items()},
         }

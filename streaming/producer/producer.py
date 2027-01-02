@@ -39,6 +39,11 @@ def main():
                 if not user_id:
                     continue
 
+                try:
+                    price = max(0.0, float(row["price"])) if row.get("price") else 0.0
+                except ValueError:
+                    price = 0.0
+
                 message = {
                     "event_time": row.get("event_time"),
                     "event_type": row.get("event_type"),
@@ -46,7 +51,7 @@ def main():
                     "category_id": row.get("category_id"),
                     "category_code": row.get("category_code") or None,
                     "brand": row.get("brand") or None,
-                    "price": float(row["price"]) if row.get("price") else 0.0,
+                    "price": price,
                     "user_id": str(user_id),
                     "user_session": row.get("user_session"),
                     "ingestion_time": datetime.now(timezone.utc).isoformat(),
