@@ -114,6 +114,19 @@ services:
     networks:
       - lambda-net
 
+  # --- 5. DASHBOARD (Membre 3) ---
+  streamlit:
+    build:
+      context: .
+      dockerfile: dashboard/Dockerfile
+    container_name: streamlit
+    ports:
+      - "8501:8501"
+    depends_on:
+      - mongodb
+    networks:
+      - lambda-net
+
 networks:
   lambda-net:
     driver: bridge
