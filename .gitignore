@@ -1,9 +1,14 @@
-@"
-# Données lourdes (CSV 451 Mo, Parquet, modèles entraînés)
+# Données lourdes (CSV 451 Mo, Parquet, checkpoints, sorties locales)
 data/*.csv
 data/*.parquet
+data/parquet/
+data/output/
 shared/models/*
 !shared/models/.gitkeep
+!shared/models/kmeans_metrics.json
+!shared/models/kmeans_pipeline/
+!shared/models/kmeans_pipeline/**
+*.crc
 shared/checkpoints/*
 !shared/checkpoints/.gitkeep
 !data/.gitkeep
@@ -14,10 +19,10 @@ __pycache__/
 .venv/
 venv/
 .ipynb_checkpoints/
+.pytest_cache/
 
 # Système & IDE
 .DS_Store
 .vscode/
 .env
 *.log
-"@ | Out-File -FilePath .gitignore -Encoding utf8

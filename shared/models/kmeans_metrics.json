@@ -1,0 +1,140 @@
+{
+  "rows_after_cleaning": 407559,
+  "customer_count": 124796,
+  "reference_time_utc": "2019-10-31T23:58:35Z",
+  "batch_completed_utc": "2027-01-02T12:44:52.856231Z",
+  "final_model_k": 5,
+  "best_silhouette_k": 2,
+  "model_path": "/shared/models/kmeans_pipeline",
+  "evaluations": [
+    {
+      "k": 2,
+      "training_cost": 453316.1048856797,
+      "silhouette": 0.8346123530714394
+    },
+    {
+      "k": 3,
+      "training_cost": 360861.89491135004,
+      "silhouette": 0.6881372601151206
+    },
+    {
+      "k": 4,
+      "training_cost": 290848.2942317196,
+      "silhouette": 0.7159042050221432
+    },
+    {
+      "k": 5,
+      "training_cost": 231339.19548986235,
+      "silhouette": 0.7937980527683531
+    },
+    {
+      "k": 6,
+      "training_cost": 207620.2420936388,
+      "silhouette": 0.8258016453573177
+    },
+    {
+      "k": 7,
+      "training_cost": 180873.8716304238,
+      "silhouette": 0.8228315522750953
+    },
+    {
+      "k": 8,
+      "training_cost": 167015.7916991369,
+      "silhouette": 0.8191109624246198
+    }
+  ],
+  "stability": {
+    "k": 5,
+    "base_seed": 42,
+    "mean_ari": 0.991249,
+    "min_ari": 0.973903,
+    "silhouette_mean": 0.778263,
+    "silhouette_std": 0.027143,
+    "runs": [
+      {
+        "seed": 42,
+        "silhouette": 0.7937980527683531,
+        "ari_vs_base": 1.0
+      },
+      {
+        "seed": 7,
+        "silhouette": 0.7312510555644732,
+        "ari_vs_base": 0.973902663501272
+      },
+      {
+        "seed": 123,
+        "silhouette": 0.7942066787114995,
+        "ari_vs_base": 0.9998450309621768
+      },
+      {
+        "seed": 2026,
+        "silhouette": 0.7937980527683531,
+        "ari_vs_base": 1.0
+      }
+    ]
+  },
+  "cluster_summary": [
+    {
+      "cluster_id": 0,
+      "recency": 30.99378823968988,
+      "frequency": 0.00245201064873196,
+      "monetary": 0.004427864181962542,
+      "view_to_purchase_ratio": 0.7975378699422415,
+      "distinct_categories": 0.6247022558497969,
+      "avg_basket": 0.004427864181962542,
+      "cart_abandonment_rate": 0.9998941354132609,
+      "customer_count": 42822
+    },
+    {
+      "cluster_id": 1,
+      "recency": 30.99096043531476,
+      "frequency": 0.003922551723120935,
+      "monetary": 0.007690118413873446,
+      "view_to_purchase_ratio": 1.2711427012519723,
+      "distinct_categories": 1.1162019081886954,
+      "avg_basket": 0.007690118413873446,
+      "cart_abandonment_rate": 5.161252267264389e-05,
+      "customer_count": 67813
+    },
+    {
+      "cluster_id": 2,
+      "recency": 14.658163265306122,
+      "frequency": 1.2576530612244898,
+      "monetary": 64.43755102040814,
+      "view_to_purchase_ratio": 1.3805181009300154,
+      "distinct_categories": 5.0229591836734695,
+      "avg_basket": 56.578184807256235,
+      "cart_abandonment_rate": 0.38610625485625477,
+      "customer_count": 392
+    },
+    {
+      "cluster_id": 3,
+      "recency": 14.292070484581497,
+      "frequency": 1.089251101321586,
+      "monetary": 8.023056387665193,
+      "view_to_purchase_ratio": 1.4739969415068532,
+      "distinct_categories": 3.019030837004405,
+      "avg_basket": 7.39334973568282,
+      "cart_abandonment_rate": 0.3968671328671327,
+      "customer_count": 11350
+    },
+    {
+      "cluster_id": 4,
+      "recency": 27.13600661430343,
+      "frequency": 0.28069450186027284,
+      "monetary": 1.4032038032244736,
+      "view_to_purchase_ratio": 13.62451967558417,
+      "distinct_categories": 8.479536998759817,
+      "avg_basket": 1.2526881631528186,
+      "cart_abandonment_rate": 0.8062829871428467,
+      "customer_count": 2419
+    }
+  ],
+  "segment_labels": {
+    "1": "Visiteurs occasionnels",
+    "0": "Paniers à réactiver",
+    "2": "Fidèles à forte valeur",
+    "3": "Acheteurs réguliers",
+    "4": "Chasseurs de promotions"
+  }
+}

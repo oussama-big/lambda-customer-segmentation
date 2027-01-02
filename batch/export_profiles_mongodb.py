@@ -2,7 +2,7 @@
 
 import argparse
 import os
-from datetime import timezone
+from datetime import datetime, timezone
 
 from pyspark.ml import PipelineModel
 from pyspark.sql import SparkSession, functions as F
@@ -18,7 +18,7 @@ def main() -> None:
         "--events-path",
         default=os.getenv("BATCH_EVENTS_URI", f"{hdfs_uri}/{events_path.lstrip('/')}"),
     )
-    parser.add_argument("--model-path", default=os.getenv("MODEL_PATH", "/shared/models/kmeans_model"))
+    parser.add_argument("--model-path", default=os.getenv("MODEL_PATH", "/shared/models/kmeans_pipeline"))
     parser.add_argument("--mongo-uri", default=os.getenv("MONGO_URI", "mongodb://mongodb:27017"))
     parser.add_argument("--mongo-db", default=os.getenv("MONGO_DB", "lambda_db"))
     parser.add_argument("--mongo-collection", default=os.getenv("MONGO_BATCH_COLLECTION", "profil_batch"))
@@ -40,7 +40,7 @@ def main() -> None:
         )
         labels = segment_labels([row.asDict(recursive=True) for row in summaries])
         label_map = F.create_map(*[x for item in labels.items() for x in (F.lit(item[0]), F.lit(item[1]))])
-        updated_at = reference_ts.replace(tzinfo=timezone.utc).isoformat().replace("+00:00", "Z")
+        updated_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
         profiles = (
             clustered.withColumn("segment_label", F.element_at(label_map, F.col("cluster_id")))
             .withColumn("updated_at", F.lit(updated_at).cast("timestamp"))
